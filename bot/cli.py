@@ -44,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "tune":
-        from .tune import tune
+        from .tune import describe, tune
         datasets = {}
         for sym in args.symbols.split(","):
             path = cache_path(cfg.data_dir, sym, cfg.timeframe)
@@ -52,19 +52,20 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Нет данных {path}. Сначала fetch для {sym}", file=sys.stderr)
                 return 1
             datasets[sym] = load_csv(path)
-        best, table, results = tune(datasets, args.split, cfg)
-        print("\nТоп-10 на обучении (сортировка по худшему profit factor среди монет):")
-        print(table.head(10).to_string(index=False))
-        s = best.strategy
-        print(f"\nВыбрано: EMA {s.ema_fast}/{s.ema_slow}, стоп {s.stop_atr} ATR, тейк {s.take_atr} ATR, "
-              f"тренд EMA{s.trend_ema or '—'} на {s.trend_hours}ч")
-        for sym, r in results.items():
-            print(f"\n{sym}")
-            for part in ("обучение", "проверка"):
-                m = r[part]
-                print(f"  {part:>9}: доходность {m['доходность_%']}%, просадка {m['макс_просадка_%']}%, "
-                      f"сделок {m['сделок']}, винрейт {m['винрейт_%']}%, PF {m['profit_factor']}")
-            print(f"  buy&hold на проверке: {r['buy&hold_проверка_%']}%")
+        report, buy_hold = tune(datasets, args.split, cfg)
+        print(f"\nОбучение: до {args.split}. Проверка: после. Buy&hold на проверке: "
+              + ", ".join(f"{k} {v}%" for k, v in buy_hold.items()))
+        for h in report:
+            title = f"{h['kind']} / {'лонг+шорт' if h['short'] else 'только лонг'}"
+            if h["cfg"] is None:
+                print(f"\n== {title}: ни одна комбинация не набрала {15} сделок на обучении")
+                continue
+            print(f"\n== {title}  (худший PF на обучении {h['train_worst_pf']})\n   {describe(h['cfg'])}")
+            for sym, r in h["results"].items():
+                for part in ("обучение", "проверка"):
+                    m = r[part]
+                    print(f"   {sym:>9} {part:>9}: доходность {m['доходность_%']:>7}%  просадка {m['макс_просадка_%']:>7}%  "
+                          f"сделок {m['сделок']:>3} ({m['лонгов/шортов']})  винрейт {m['винрейт_%']:>5}%  PF {m['profit_factor']}")
         return 0
 
     ai = None
@@ -94,7 +95,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     from .paper import PaperTrader
-    trader = PaperTrader(cfg, mode=args.mode, ai_filter=ai)
+    from pathlib import Path
+    Path(cfg.data_dir).mkdir(parents=True, exist_ok=True)
+    trader = PaperTrader(cfg, mode=args.mode, ai_filter=ai, state_path=str(Path(cfg.data_dir) / f"state_{args.mode}.json"))
     if args.once:
         trader.step()
     else:

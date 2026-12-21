@@ -14,7 +14,7 @@ import pandas as pd
 
 from .config import Config
 from .risk import make_guard, position_size
-from .strategy import EmaRsiStrategy
+from .strategy import make_strategy
 
 
 @dataclass
@@ -23,12 +23,17 @@ class Trade:
     entry: float
     qty: float
     stop: float
-    take: float
+    take: float | None
+    direction: int = 1          # +1 лонг, -1 шорт
     exit_time: pd.Timestamp | None = None
     exit: float | None = None
     pnl: float = 0.0
+    fees: float = 0.0
     exit_reason: str = ""
     ai_reason: str = ""
+
+    def unrealized(self, price: float) -> float:
+        return self.direction * self.qty * (price - self.entry)
 
 
 @dataclass
@@ -56,65 +61,87 @@ def compute_metrics(trades: list[Trade], equity: pd.Series, start: float) -> dic
         "винрейт_%": round(len(wins) / len(trades) * 100, 1) if trades else 0.0,
         "profit_factor": round(float(wins.sum() / abs(losses.sum())), 2) if len(losses) and losses.sum() != 0 else None,
         "sharpe": round(sharpe, 2),
+        "лонгов/шортов": f"{sum(t.direction == 1 for t in trades)}/{sum(t.direction == -1 for t in trades)}",
     }
 
 
 def run_backtest(df: pd.DataFrame, cfg: Config, ai_filter=None) -> BacktestResult:
-    strat = EmaRsiStrategy(cfg.strategy)
+    """Учёт по прибыли: кеш меняется на комиссии и итог сделки, капитал = кеш + нереализованный PnL.
+    Для лонга на споте это эквивалентно учёту «купил/продал», а шорт считается как фьючерс без плеча."""
+    strat = make_strategy(cfg.strategy)
     data = strat.prepare(df)
     fee, slip = cfg.risk.fee_rate, cfg.risk.slippage
+    bar_hours = (data.index[1] - data.index[0]).total_seconds() / 3600 if len(data) > 1 else 1.0
+    funding_per_bar = cfg.risk.funding_8h * bar_hours / 8
     guard = make_guard(cfg.risk)
 
     cash = cfg.starting_balance
     pos: Trade | None = None
     trades: list[Trade] = []
     equity_points: list[float] = []
-    pending = None  # сигнал, ждущий исполнения на открытии следующей свечи
+    pending = None  # (сигнал, причина ИИ) — исполняется на открытии следующей свечи
     skipped = 0
+
+    def close(ts, price, reason):
+        nonlocal cash, pos
+        exit_fee = pos.qty * price * fee
+        pos.fees += exit_fee
+        pos.exit_time, pos.exit, pos.exit_reason = ts, price, reason
+        gross = pos.unrealized(price)
+        cash += gross - exit_fee
+        pos.pnl = gross - pos.fees
+        trades.append(pos)
+        pos = None
 
     for i in range(len(data)):
         ts, row = data.index[i], data.iloc[i]
 
         # 1. Исполняем сигнал прошлой свечи по открытию текущей
         if pending is not None:
-            kind, sig, ai_reason = pending
+            sig, ai_reason = pending
             pending = None
-            if kind == "buy" and pos is None:
-                entry = row["open"] * (1 + slip)
-                # стоп/тейк переносим на фактическую цену входа, сохраняя расстояние
-                stop = entry - (sig.price - sig.stop)
-                take = entry + (sig.take - sig.price)
-                qty = position_size(cash, entry, stop, cfg.risk.risk_per_trade)
+            if sig.opens and pos is None:
+                d = sig.direction
+                entry = row["open"] * (1 + d * slip)      # покупка дороже, продажа дешевле
+                stop = entry - (sig.price - sig.stop)      # сохраняем расстояние до стопа
+                take = entry - (sig.price - sig.take) if sig.take is not None else None
+                qty = position_size(cash, entry, stop, cfg.risk.risk_per_trade, d)
                 qty = min(qty, cash / (entry * (1 + fee)))
                 if qty > 0:
-                    cash -= qty * entry * (1 + fee)
-                    pos = Trade(ts, entry, qty, stop, take, ai_reason=ai_reason)
-            elif kind == "sell" and pos is not None:
-                cash += _close(pos, ts, row["open"] * (1 - slip), fee, "сигнал на выход")
-                trades.append(pos)
-                pos = None
+                    entry_fee = qty * entry * fee
+                    cash -= entry_fee
+                    pos = Trade(ts, entry, qty, stop, take, d, fees=entry_fee, ai_reason=ai_reason)
+            elif not sig.opens and pos is not None:
+                close(ts, row["open"] * (1 - pos.direction * slip), "сигнал на выход")
 
-        # 2. Проверяем стоп и тейк внутри текущей свечи
+        # 2. Стоп и тейк внутри свечи. Если задеты оба — считаем, что сработал стоп
         if pos is not None:
-            if row["low"] <= pos.stop:
-                exit_price = min(pos.stop, row["open"]) * (1 - slip)  # гэп вниз — исполнение хуже стопа
-                cash += _close(pos, ts, exit_price, fee, "стоп")
-                trades.append(pos)
-                pos = None
-            elif row["high"] >= pos.take:
-                cash += _close(pos, ts, pos.take * (1 - slip), fee, "тейк")
-                trades.append(pos)
-                pos = None
+            d = pos.direction
+            hit_stop = row["low"] <= pos.stop if d == 1 else row["high"] >= pos.stop
+            hit_take = pos.take is not None and (row["high"] >= pos.take if d == 1 else row["low"] <= pos.take)
+            if hit_stop:
+                # гэп через стоп — исполнение по худшей цене
+                worst = min(pos.stop, row["open"]) if d == 1 else max(pos.stop, row["open"])
+                close(ts, worst * (1 - d * slip), "стоп")
+            elif hit_take:
+                close(ts, pos.take * (1 - d * slip), "тейк")
 
-        equity = cash + (pos.qty * row["close"] if pos else 0.0)
+        # плата за удержание шорта (фьючерсы)
+        if pos is not None and pos.direction == -1 and funding_per_bar:
+            f = pos.qty * row["close"] * funding_per_bar
+            cash -= f
+            pos.fees += f
+
+        equity = cash + (pos.unrealized(row["close"]) if pos else 0.0)
         equity_points.append(equity)
         guard.update(ts.date(), equity)
 
         # 3. Новый сигнал по закрытию свечи
-        sig = strat.signal_at(data, i, in_position=pos is not None)
+        position = pos.direction if pos else 0
+        sig = strat.signal_at(data, i, position)
         if sig is None or i == len(data) - 1:
             continue
-        if sig.side == "buy":
+        if sig.opens:
             if guard.halted:
                 continue
             ai_reason = ""
@@ -124,23 +151,15 @@ def run_backtest(df: pd.DataFrame, cfg: Config, ai_filter=None) -> BacktestResul
                     skipped += 1
                     continue
                 ai_reason = decision.reason
-            pending = ("buy", sig, ai_reason)
+            pending = (sig, ai_reason)
         else:
-            pending = ("sell", sig, "")
+            pending = (sig, "")
 
     # Закрываем хвост по последней цене, чтобы метрики были честными
     if pos is not None:
         last = data.iloc[-1]
-        cash += _close(pos, data.index[-1], last["close"] * (1 - slip), fee, "конец теста")
-        trades.append(pos)
+        close(data.index[-1], last["close"] * (1 - pos.direction * slip), "конец теста")
         equity_points[-1] = cash
 
     equity_series = pd.Series(equity_points, index=data.index)
     return BacktestResult(trades, equity_series, skipped, compute_metrics(trades, equity_series, cfg.starting_balance))
-
-
-def _close(pos: Trade, ts, price: float, fee: float, reason: str) -> float:
-    proceeds = pos.qty * price * (1 - fee)
-    pos.exit_time, pos.exit, pos.exit_reason = ts, price, reason
-    pos.pnl = proceeds - pos.qty * pos.entry * (1 + fee)
-    return proceeds

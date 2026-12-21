@@ -60,3 +60,10 @@ def higher_tf_ema(close: pd.Series, hours: int, period: int) -> pd.Series:
     # последний бар блока открывается в T + hours - base
     htf_ema.index = htf_ema.index + pd.Timedelta(hours=hours) - base
     return htf_ema.reindex(close.index, method="ffill")
+
+
+def bollinger(close: pd.Series, period: int = 20, std: float = 2.0):
+    """Полосы Боллинджера: средняя, верхняя, нижняя."""
+    mid = close.rolling(period).mean()
+    dev = close.rolling(period).std(ddof=0)
+    return mid, mid + std * dev, mid - std * dev

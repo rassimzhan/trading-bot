@@ -18,9 +18,9 @@ from .strategy import Signal
 
 log = logging.getLogger(__name__)
 
-SYSTEM_PROMPT = """Ты — риск-аналитик криптовалютного торгового бота. Стратегия бота (пересечение EMA + RSI, \
-стопы от ATR) прислала сигнал на покупку. Твоя задача — оценить, стоит ли брать эту сделку, \
-по данным рынка, которые тебе передали.
+SYSTEM_PROMPT = """Ты — риск-аналитик криптовалютного торгового бота. Стратегия бота прислала сигнал на вход \
+в сделку: buy — лонг (заработать на росте), short — шорт (заработать на падении). \
+Твоя задача — оценить, стоит ли брать эту сделку, по данным рынка, которые тебе передали.
 
 Смотри на: силу и устойчивость тренда, положение цены относительно EMA, перегретость по RSI, \
 волатильность (ATR) и аномальные свечи, объёмы, соотношение риска к прибыли по стопу и тейку.
@@ -63,7 +63,8 @@ class ClaudeFilter:
     def evaluate(self, symbol: str, timeframe: str, signal: Signal, df: pd.DataFrame, i: int) -> Decision:
         prompt = (
             f"Инструмент: {symbol}, таймфрейм {timeframe}.\n"
-            f"Сигнал: {signal.side} по {signal.price:.2f}. Стоп {signal.stop:.2f}, тейк {signal.take:.2f}.\n"
+            f"Сигнал: {signal.side} по {signal.price:.2f}. Стоп {signal.stop:.2f}, "
+            f"тейк {f'{signal.take:.2f}' if signal.take is not None else 'по сигналу на выход'}.\n"
             f"Причина сигнала: {signal.reason}\n\n"
             f"Последние {self.cfg.candles_context} свечей (CSV):\n{market_context(df, i, self.cfg.candles_context)}"
         )

@@ -11,6 +11,8 @@ from dotenv import load_dotenv
 
 @dataclass
 class StrategyConfig:
+    kind: str = "trend"          # trend — за трендом, meanrev — торговля отскоков
+    allow_short: bool = False    # шорты (только для фьючерсов; спот исполняет лишь лонги)
     ema_fast: int = 20
     ema_slow: int = 50
     rsi_period: int = 14
@@ -22,6 +24,10 @@ class StrategyConfig:
     # и эта EMA растёт. 0 = фильтр выключен.
     trend_ema: int = 200
     trend_hours: int = 4
+    # Торговля отскоков
+    bb_period: int = 20
+    bb_std: float = 2.0
+    rsi_oversold: float = 30.0   # для шорта зеркально: RSI > 100 - rsi_oversold
 
 
 @dataclass
@@ -31,6 +37,7 @@ class RiskConfig:
     max_open_positions: int = 1
     fee_rate: float = 0.001          # комиссия Binance спот 0.1%
     slippage: float = 0.0005         # проскальзывание 0.05%
+    funding_8h: float = 0.0001       # оценка платы за удержание шорта на фьючерсах, 0.01% за 8 часов
 
 
 @dataclass

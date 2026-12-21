@@ -1,0 +1,13 @@
+services:
+  bot:
+    build: .
+    restart: unless-stopped          # поднимется сам после сбоя или перезагрузки сервера
+    env_file: .env                   # ключи Binance testnet, Anthropic, Telegram
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./data:/app/data
+    # Режим и ИИ-фильтр: поменяй команду, например
+    # command: ["python", "-m", "bot", "--config", "config.yaml", "paper", "--mode", "testnet", "--ai"]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}

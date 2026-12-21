@@ -7,15 +7,17 @@ from datetime import date
 from .config import RiskConfig
 
 
-def position_size(balance: float, entry: float, stop: float, risk_per_trade: float) -> float:
-    """Сколько монет купить, чтобы при срабатывании стопа потерять ровно risk_per_trade капитала.
+def position_size(balance: float, entry: float, stop: float, risk_per_trade: float, direction: int = 1) -> float:
+    """Сколько монет взять, чтобы при срабатывании стопа потерять ровно risk_per_trade капитала.
 
-    Позиция не может стоить больше всего баланса (спот, без плеча).
+    Работает для лонга (стоп ниже входа) и шорта (стоп выше), направление задаёт direction.
+    Позиция не может стоить больше всего баланса (без плеча).
     """
-    if entry <= 0 or stop >= entry:
+    distance = (entry - stop) * direction
+    if entry <= 0 or distance <= 0:
         return 0.0
     risk_amount = balance * risk_per_trade
-    qty = risk_amount / (entry - stop)
+    qty = risk_amount / distance
     max_qty = balance / entry
     return max(0.0, min(qty, max_qty))
 
