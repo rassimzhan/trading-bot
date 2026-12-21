@@ -1,0 +1,36 @@
+# Скопируй в config.yaml и правь под себя
+symbol: BTC/USDT
+timeframe: 1h
+starting_balance: 1000      # USDT, виртуальный капитал для бэктеста и режима sim
+testnet: true
+
+strategy:
+  kind: trend               # trend — за трендом, meanrev — торговля отскоков
+  allow_short: false        # шорты только в бэктесте (фьючерсы); бумажная торговля — спот, только лонг
+  ema_fast: 20
+  ema_slow: 50
+  rsi_period: 14
+  rsi_long_max: 70          # не входим, если RSI выше — рынок перегрет
+  atr_period: 14
+  stop_atr: 2.0             # стоп в 2 ATR от входа
+  take_atr: 4.0             # тейк в 4 ATR — прибыль 1:2 к риску
+  trend_ema: 200            # фильтр старшего тренда (0 — выключен)
+  trend_hours: 4
+  bb_period: 20             # для meanrev: полосы Боллинджера
+  bb_std: 2.0
+  rsi_oversold: 30          # для meanrev: вход при RSI ниже (шорт — выше 100 минус это)
+
+risk:
+  risk_per_trade: 0.01      # 1% капитала на сделку
+  max_daily_loss: 0.03      # -3% за день → стоп до завтра
+  max_open_positions: 1
+  fee_rate: 0.001
+  slippage: 0.0005
+  funding_8h: 0.0001        # плата за удержание шорта на фьючерсах (оценка)
+
+ai:
+  enabled: false            # включается флагом --ai
+  model: claude-opus-5-5
+  effort: medium
+  min_confidence: 0.6
+  candles_context: 48
