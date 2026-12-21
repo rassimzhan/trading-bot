@@ -61,20 +61,29 @@ def test_daily_guard_halts_and_resets():
 
 
 # --- бэктест ------------------------------------------------------------------
-def test_backtest_runs_and_is_consistent():
+def no_trend_cfg() -> Config:
+    """Механику бэктеста проверяем без фильтра тренда, чтобы сделки были на любом рынке."""
     cfg = Config()
+    cfg.strategy.trend_ema = 0
+    return cfg
+
+
+def test_backtest_runs_and_is_consistent():
+    cfg = no_trend_cfg()
     res = run_backtest(synthetic_ohlcv(3000), cfg)
     assert res.metrics["сделок"] > 0
     final = cfg.starting_balance + sum(t.pnl for t in res.trades)
     assert res.equity.iloc[-1] == pytest.approx(final, rel=1e-9)
 
 
-def test_no_lookahead():
-    """Изменение будущих свечей не должно менять сделки, открытые раньше."""
-    df = synthetic_ohlcv(2000)
+@pytest.mark.parametrize("trend_ema,seed,n", [(0, 42, 2000), (200, 9, 4000)])
+def test_no_lookahead(trend_ema, seed, n):
+    """Изменение будущих свечей не должно менять сделки, закрытые раньше."""
+    df = synthetic_ohlcv(n, seed=seed)
     cfg = Config()
+    cfg.strategy.trend_ema = trend_ema
     base = run_backtest(df, cfg)
-    cut = df.index[1500]
+    cut = df.index[int(n * 0.75)]
     altered = df.copy()
     altered.loc[altered.index > cut, ["open", "high", "low", "close"]] *= 1.5
     res = run_backtest(altered, cfg)
@@ -88,7 +97,7 @@ def test_ai_filter_rejecting_everything_means_no_trades():
         def evaluate(self, *a, **k):
             return SimpleNamespace(approve=False, confidence=0.0, reason="нет")
 
-    res = run_backtest(synthetic_ohlcv(3000), Config(), ai_filter=RejectAll())
+    res = run_backtest(synthetic_ohlcv(3000), no_trend_cfg(), ai_filter=RejectAll())
     assert res.metrics["сделок"] == 0
     assert res.skipped_by_ai > 0
 
@@ -132,3 +141,22 @@ def test_ai_connection_error_fails_closed():
     req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
     f = ClaudeFilter(AIConfig(), client=_client(exc=anthropic.APIConnectionError(request=req)))
     assert not f.evaluate("BTC/USDT", "1h", SIG, _prepared(), 250).approve
+
+
+# --- фильтр старшего тренда ---------------------------------------------------
+def test_higher_tf_ema_uses_only_closed_bars():
+    """Значение старшей EMA на часовой свече i должно считаться только по данным до i."""
+    from bot.indicators import higher_tf_ema
+    close = synthetic_ohlcv(400)["close"]
+    full = higher_tf_ema(close, 4, 10)
+    for i in (50, 51, 52, 53, 150, 299):
+        partial = higher_tf_ema(close.iloc[: i + 1], 4, 10)
+        a, b = full.iloc[i], partial.iloc[-1]
+        assert (pd.isna(a) and pd.isna(b)) or a == pytest.approx(b)
+
+
+def test_trend_filter_reduces_or_keeps_entries():
+    df = synthetic_ohlcv(3000)
+    on, off = Config(), Config()
+    off.strategy.trend_ema = 0
+    assert run_backtest(df, on).metrics["сделок"] <= run_backtest(df, off).metrics["сделок"]

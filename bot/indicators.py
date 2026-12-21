@@ -32,10 +32,31 @@ def atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     return tr.ewm(alpha=1 / period, adjust=False).mean()
 
 
-def add_indicators(df: pd.DataFrame, ema_fast: int, ema_slow: int, rsi_period: int, atr_period: int) -> pd.DataFrame:
+def add_indicators(df: pd.DataFrame, ema_fast: int, ema_slow: int, rsi_period: int, atr_period: int,
+                   trend_ema: int = 0, trend_hours: int = 4) -> pd.DataFrame:
     df = df.copy()
+    if trend_ema:
+        df["trend"] = higher_tf_ema(df["close"], trend_hours, trend_ema)
+        # наклон: значение старшей EMA сейчас против значения одну старшую свечу назад
+        df["trend_prev"] = df["trend"].shift(trend_hours)
     df["ema_fast"] = ema(df["close"], ema_fast)
     df["ema_slow"] = ema(df["close"], ema_slow)
     df["rsi"] = rsi(df["close"], rsi_period)
     df["atr"] = atr(df, atr_period)
     return df
+
+
+def higher_tf_ema(close: pd.Series, hours: int, period: int) -> pd.Series:
+    """EMA старшего таймфрейма, приведённая к индексу младшего без подглядывания в будущее.
+
+    Свеча старшего ТФ, начавшаяся в момент T, закрывается вместе с последней младшей
+    свечой своего блока. Значение EMA становится известным только с этой свечи.
+    Индекс младших свечей — время открытия.
+    """
+    base = close.index[1] - close.index[0]
+    rule = f"{hours}h"
+    htf_close = close.resample(rule).last().dropna()
+    htf_ema = ema(htf_close, period)
+    # последний бар блока открывается в T + hours - base
+    htf_ema.index = htf_ema.index + pd.Timedelta(hours=hours) - base
+    return htf_ema.reindex(close.index, method="ffill")

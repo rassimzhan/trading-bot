@@ -23,6 +23,10 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--ai", action="store_true", help="включить ИИ-фильтр (платные запросы к API)")
     b.add_argument("--last", type=int, default=0, help="взять только последние N свечей")
 
+    t = sub.add_parser("tune", help="подбор параметров на обучении + проверка на новом периоде")
+    t.add_argument("--symbols", default="BTC/USDT,ETH/USDT")
+    t.add_argument("--split", default="2025-12-21", help="дата раздела обучение/проверка")
+
     pp = sub.add_parser("paper", help="торговля без реальных денег")
     pp.add_argument("--mode", choices=["sim", "testnet"], default="sim")
     pp.add_argument("--ai", action="store_true")
@@ -37,6 +41,30 @@ def main(argv: list[str] | None = None) -> int:
         path = cache_path(cfg.data_dir, cfg.symbol, cfg.timeframe)
         save_csv(df, path)
         print(f"Сохранено {len(df)} свечей в {path}")
+        return 0
+
+    if args.cmd == "tune":
+        from .tune import tune
+        datasets = {}
+        for sym in args.symbols.split(","):
+            path = cache_path(cfg.data_dir, sym, cfg.timeframe)
+            if not path.exists():
+                print(f"Нет данных {path}. Сначала fetch для {sym}", file=sys.stderr)
+                return 1
+            datasets[sym] = load_csv(path)
+        best, table, results = tune(datasets, args.split, cfg)
+        print("\nТоп-10 на обучении (сортировка по худшему profit factor среди монет):")
+        print(table.head(10).to_string(index=False))
+        s = best.strategy
+        print(f"\nВыбрано: EMA {s.ema_fast}/{s.ema_slow}, стоп {s.stop_atr} ATR, тейк {s.take_atr} ATR, "
+              f"тренд EMA{s.trend_ema or '—'} на {s.trend_hours}ч")
+        for sym, r in results.items():
+            print(f"\n{sym}")
+            for part in ("обучение", "проверка"):
+                m = r[part]
+                print(f"  {part:>9}: доходность {m['доходность_%']}%, просадка {m['макс_просадка_%']}%, "
+                      f"сделок {m['сделок']}, винрейт {m['винрейт_%']}%, PF {m['profit_factor']}")
+            print(f"  buy&hold на проверке: {r['buy&hold_проверка_%']}%")
         return 0
 
     ai = None

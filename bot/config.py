@@ -18,6 +18,10 @@ class StrategyConfig:
     atr_period: int = 14
     stop_atr: float = 2.0        # стоп = 2 ATR от входа
     take_atr: float = 4.0        # тейк = 4 ATR (соотношение 1:2)
+    # Фильтр старшего тренда: покупаем, только если цена выше EMA на старшем таймфрейме
+    # и эта EMA растёт. 0 = фильтр выключен.
+    trend_ema: int = 200
+    trend_hours: int = 4
 
 
 @dataclass
