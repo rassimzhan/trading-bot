@@ -9,6 +9,22 @@ import pandas as pd
 
 COLUMNS = ["timestamp", "open", "high", "low", "close", "volume"]
 
+# Публичный домен рыночных данных Binance: те же свечи и тикеры, что на api.binance.com,
+# но без региональных блокировок (api.binance.com отвечает 451 из части облаков и стран).
+MARKET_DATA_URL = "https://data-api.binance.vision/api/v3"
+
+
+def make_market_data():
+    """Клиент только для чтения рыночных данных, без ключей."""
+    import ccxt
+
+    ex = ccxt.binance({
+        "enableRateLimit": True,
+        "options": {"defaultType": "spot", "fetchMarkets": {"types": ["spot"]}, "fetchCurrencies": False},
+    })
+    ex.urls["api"]["public"] = MARKET_DATA_URL
+    return _use_system_proxy(ex)
+
 
 def make_exchange(testnet: bool = True, api_key: str | None = None, api_secret: str | None = None):
     import ccxt
@@ -21,13 +37,20 @@ def make_exchange(testnet: bool = True, api_key: str | None = None, api_secret: 
     })
     if testnet:
         ex.set_sandbox_mode(True)
+    return _use_system_proxy(ex)
+
+
+def _use_system_proxy(ex):
+    """ccxt по умолчанию игнорирует HTTPS_PROXY и системные сертификаты.
+    Включаем их, чтобы бот работал за корпоративным/облачным прокси."""
+    ex.session.trust_env = True
     return ex
 
 
 def fetch_ohlcv(symbol: str, timeframe: str, days: int, exchange=None) -> pd.DataFrame:
     """Скачивает историю свечей за `days` дней. Исторические данные берём с основной биржи
     (в тестнете история короткая и неполная)."""
-    ex = exchange or make_exchange(testnet=False)
+    ex = exchange or make_market_data()
     ms_per_bar = ex.parse_timeframe(timeframe) * 1000
     since = ex.milliseconds() - days * 24 * 60 * 60 * 1000
     rows: list[list] = []

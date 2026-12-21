@@ -54,7 +54,7 @@ def compute_metrics(trades: list[Trade], equity: pd.Series, start: float) -> dic
         "макс_просадка_%": round(max_dd * 100, 2),
         "сделок": len(trades),
         "винрейт_%": round(len(wins) / len(trades) * 100, 1) if trades else 0.0,
-        "profit_factor": round(wins.sum() / abs(losses.sum()), 2) if len(losses) and losses.sum() != 0 else None,
+        "profit_factor": round(float(wins.sum() / abs(losses.sum())), 2) if len(losses) and losses.sum() != 0 else None,
         "sharpe": round(sharpe, 2),
     }
 

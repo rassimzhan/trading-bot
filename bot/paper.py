@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .config import Config
-from .data import make_exchange, to_frame
+from .data import make_exchange, make_market_data, to_frame
 from .risk import make_guard, position_size
 from .strategy import EmaRsiStrategy
 
@@ -54,7 +54,7 @@ class PaperTrader:
         self.state_path = Path(state_path)
         self.state = State.load(self.state_path, cfg.starting_balance)
         # Рыночные данные всегда с основной биржи (публичные, без ключей)
-        self.market = make_exchange(testnet=False)
+        self.market = make_market_data()
         self.broker = make_exchange(True, cfg.api_key, cfg.api_secret) if mode == "testnet" else None
 
     # --- исполнение -------------------------------------------------------
